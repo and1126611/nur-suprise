@@ -1,0 +1,17 @@
+# 미니 폐루프 (reports/miniloop_plan.md). 기본 설정(default.yaml)과 점수 캐시는 바꾸지 않는다.
+miniloop:
+  key_frame: 100
+  horizon_s: 10.0
+  replan_every: 5            # 0.1 초 단계 기준 → 0.5 초마다 재계획
+  agents:                    # nuPlan idm_agents_observation.yaml 기본값에서 출발 (Day 2 에 한 번 조정 후 고정)
+    react_types: [vehicle, pedestrian]
+    s0: 1.0                  # min_gap_to_lead_agent
+    T: 1.5                   # headway_time
+    a_max: 1.0               # accel_max
+    b: 2.0                   # decel_max (IDM 편한 감속)
+    decel_limit: 2.0         # 반응 감속 상한
+    lat_margin: 0.5
+  dev:
+    n_clips: 300             # 학습 fold, 블라인드 검토 풀 제외, 도시 층화
+    seed: 20261213
+  workers: 6

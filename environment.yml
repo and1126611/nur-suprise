@@ -1,0 +1,11 @@
+# conda env create -f environment.yml && conda activate nur-surprise
+# 연구 결과를 만든 버전에 맞춰 고정했다 (2026-12, macOS arm64, Python 3.14).
+# 코드는 Python 3.11+ 에서 동작하지만, 로지스틱 회귀·부트스트랩 수치를 그대로 재현하려면 이 버전을 쓴다.
+name: nur-surprise
+channels:
+  - conda-forge
+dependencies:
+  - python=3.14
+  - pip
+  - pip:
+      - -r requirements.txt

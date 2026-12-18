@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nursurp"
+version = "0.1.0"
+description = "자율주행 엣지 케이스를 위한 기대 위반(surprise) 다층 맥락 맵 — nuReasoning 연구 코드"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy", "pandas", "pyarrow", "scipy", "scikit-learn",
+  "matplotlib", "pyyaml", "tqdm", "huggingface_hub", "psutil", "pillow", "shapely",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ipykernel", "jupyterlab"]
+nps = ["torch"]          # devkit planning.benchmark 가 import 시 필요
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+markers = [
+  "slow: 실제 캐시(data/cache)를 쓰는 통합 테스트. `pytest -m slow`로 실행",
+]
+addopts = "-m 'not slow'"

@@ -1,0 +1,109 @@
+# 기대 위반 축 연구 P0 사전 고정 (2026-12-16, 결과를 보기 전에 고정). 설계: reports/expectation_violation_plan.md
+# 바꾸면 바뀐 부분은 사후 탐색으로 표시한다.
+data:
+  samples: data/runs/surprise_v2/longtail/samples.parquet   # 개발 세트 (검토 풀 188 클립 제외됨), part = select / check
+  fold_col: model_fold                                       # 점수는 기존과 같은 5-fold 교차적합(OOF), 판정 통계는 check 부분
+  bootstrap: {unit: log_name, n: 200, seed: 0}
+
+scores:                       # 결과 공간 Y = 3초 행동 클래스 4종 (기존과 동일)
+  V_L0: "−log P_prior(y)"                     # 기존 ctx_raw
+  V_L1: "−log P_joint(y)"                     # 기존 joint_raw (사전 + 단서 + 상호작용)
+  V_L1_excess: "V_L1 − mean_select(V_L1 | 유형, y)"   # 드문 클래스 부풀림 방지 (선행 B 교훈)
+  D: "KL(P_joint ‖ P_prior)"                  # 사전 충돌. 기존 on_ctx_raw(=KL(P_cue‖P_prior))는 참고판으로 병기
+  B_k: "Shapley 평균 [S(y|C,K) − S(y|C,K∖k)] , 그룹 부분집합마다 단서 모델과 결합 모델 재적합"
+
+cue_groups:                   # L2 배신 지수의 단서 그룹 (유형 공통, 해당 열이 없으면 건너뜀)
+  speed: [cue_v0, cue_v_m1, cue_v_m2, cue_still_frac]
+  longitudinal: [cue_a_long, cue_dv_1s, cue_jerk_max]
+  lateral: [cue_a_lat, cue_lat_drift_1s]
+  heading: [cue_yaw_rate_05, cue_yaw_rate_10, cue_dpsi_1s, cue_dpsi_2s, cue_kappa]
+  physics: [cue_phys_dpsi, cue_phys_dy, cue_phys_vend, cue_phys_label_0, cue_phys_label_1, cue_phys_label_2, cue_phys_label_3]
+  # 관측 끊김(obs_gap)은 P1에서 트랙 결측이 실제로 있으면 6번째 그룹으로 추가 (없으면 제외, 기록)
+
+H0_cue_use:                   # 관문 1
+  metric: "그룹 Shapley 기여 = 점검 부분 평균 NLL 감소 몫 (V_L0 − V_L1 의 분해)"
+  pass: "유형마다 기여 구간 하한 > 0 인 그룹이 1개 이상"
+  fail_action: "B_k 정의 불가 → 단서 특징·모델 재설계 후 재시도 (1회)"
+
+temporal:                     # P2
+  update_s: 0.5
+  horizon_s: 0.5              # s_t = −log p(x_{t:t+0.5s} | 관측 ≤ t)
+  likelihood: "Σ_k P_joint(k) · N(Δx_agent; μ_k(v0, a_long, yaw_rate), diag Σ_k), μ_k 선형·Σ_k 클래스별, select 적합"
+  violation_window_s: 3.0     # W = 샘플 사후 창
+  abruptness: "A = max_W s_t / Σ_W s_t"
+  detect_thr: "select 부분 유형별 s_t 95 분위"
+  respond: "등속 박스 TTC < 3 s 또는 간격 < 1 m 첫 시각 (위험 정의 v2)"
+  noise_flag: "단일 갱신 급등이 앞뒤 갱신에서 75 분위 미만으로 떨어지면 잡음 표시"
+
+queries:                      # 실험 A 채점표 = 트랙 기반 프로그램 쿼리 (RefAV식: 질의를 코드로). 사건 = 샘플 사후 창 (t0, t0+3 s] 안 시작, t0 에는 비활성
+  vehicle:
+    sudden_stop:  "종가속도 ≤ −3.0 m/s² 가 0.5 s 이상 지속, 시작 속도 ≥ 3 m/s"
+    hard_accel:   "종가속도 ≥ 3.0 m/s² 가 0.5 s 이상 지속"
+    cut_in:       "자차 기준 0 < 앞거리 < 30 m 에서 |횡오프셋| 이 2.0 m 초과 → 1.0 m 미만으로 2 s 안에 변화"
+    pull_out:     "속도 ≤ 0.3 m/s 를 2 s 이상 유지 후 ≥ 2 m/s, 3 s 안 횡변위 ≥ 1.0 m"
+    u_turn:       "진행 방향 변화 ≥ 150° (6 s 안)"
+    reverse:      "자기 진행 방향 기준 종속도 ≤ −0.5 m/s 가 1 s 이상"
+    hesitation:   "5 s 안에 속도가 0.5 m/s 미만 ↔ 1.5 m/s 초과를 두 번 이상 왕복"
+    lane_drift:   "|횡이동 속도| ≥ 0.6 m/s 가 1 s 이상, 같은 구간 진행 방향 변화 < 0.3 rad"
+  pedestrian:
+    sudden_start: "속도 ≤ 0.2 m/s → ≥ 1.5 m/s 를 1 s 안에"
+    run:          "속도 ≥ 3.0 m/s 가 1 s 이상"
+    reversal:     "이동 중(≥ 0.5 m/s) 진행 방향 변화 ≥ 120° (2 s 안)"
+    path_entry:   "자차 미래 경로 띠(자차 실제 궤적 ±1.5 m, 5 s) 밖 → 안"
+  hidden_rule: "유형 합산 개발 세트 사건 ≥ 30 인 쿼리 중 가장 드문 4개를 숨김 (빈도만으로 결정, 방법 점수는 보지 않음). 나머지는 '알려진 범주' — 규칙 기준선이 사용"
+
+experiment_A:                 # P4, 관문 2
+  unit: "객체 샘플 (track, t0). 사건은 사후 창에 그 사건 시작이 들어 있는 샘플이 하나라도 예산 안에 들면 발견"
+  budgets: [0.01, 0.05, 0.10]  # 유형별 점검 부분 샘플 비율
+  methods:
+    random: "균등"
+    rule_known: "알려진 범주 쿼리 발화 수 (숨긴 범주는 구조적으로 못 찾음 — 하한 확인용)"
+    residual_cv: "등속 3 s FDE (srw targets fde_cv)"
+    residual_ctrv: "CTRV 3 s FDE"
+    uncertainty: "실시간 단서 H(P_cue) (on_cue_raw)"
+    proposed_primary: V_L1_excess
+    proposed_secondary: [V_L1, max_k B_k, A, D]
+    surprise_potential: "1단계 제외 (객체 단위 모델로는 원 방식 재현 불가) → 선택 F(AV2)에서"
+  primary: "숨긴 범주 평균 재현율@5%: proposed_primary − residual_cv, 로그 부트스트랩 구간 하한 > 0"
+  gate2_fail: "proposed_primary < residual_cv (점추정) → 점수 정의 재검토"
+
+H1_orthogonality:
+  violation_tier: "V_L1 유형별 분위: < 80 / 80–95 / ≥ 95"
+  against: [v_zone_or_p_zone, location, tod, risk_region_R1_R10]
+  pass: "각 교차표 Cramér's V < 0.2"
+
+H2_human:                     # 제외 (2026-12-17 사용자 결정: 이번 실험은 데이터 기반 분석만) · 간소화 (사용자 결정 2026-12-16: 미루지 않되 간소, 자동 지표 중심)
+  n: 60
+  sampling: "유형별 V_L1 십분위마다 같은 수 (차량 40, 보행자 20), 검토 풀 제외"
+  rating: "BEV(과거 3 s + 미래 3 s 궤적)를 보고 '이 객체의 다음 3초 행동이 얼마나 예상 밖인가' 1~5, 점수 비공개"
+  pass: "Spearman ≥ 0.3 (V_L1 과 V_L1_excess 둘 다)"
+
+H3_robustness:
+  alt_models: ["풀링 모델(상호작용 없음)", "HistGradientBoosting(log P_prior + 단서 특징)"]
+  pass_model: "점검 부분 V_L1 순위 Kendall τ ≥ 0.6 (현행 대비, 각 대안)"
+  pass_city: "라스베이거스만 / 피츠버그만으로 적합한 두 모델의 같은 점검 샘플 V_L1 순위 τ ≥ 0.5"
+
+experiment_B:                 # 제외 (2026-12-17 사용자 결정: 이번 실험은 데이터 기반 분석만)
+  unit: "객체 샘플, 방식마다 상위 15 (클립당 1개), 검토 풀 제외, 출처 가림·섞기 → 75 장면 (간소화, 보조 증거)"
+  methods: [random, rule_known, residual_cv, uncertainty, proposed_primary]
+  judge: ["롱테일인가 (예/아니오)", "알려진 범주나 드문 행동 클래스로 설명되는가", "설명 안 되면 자유 기술", "인지 잡음인가", "결과 있는 위반인가 (자차 판단·근접에 영향)"]
+  primary: "새 유형 수율 = 롱테일 ∧ 설명 안 됨 ∧ 잡음 아님. proposed_primary vs residual_cv 비율 차 구간 하한 > 0"
+  reliability: "검토자 1명이면 하루 이상 뒤 20% 재검토 일치도(κ) 보고"
+
+claims:                       # 논문 주장의 근거 위계 (사용자 결정: 학술 논문, 자동 지표 중심)
+  primary: [H0_cue_use, H1_orthogonality, H3_robustness, experiment_A]
+  secondary: []   # 2026-12-17: H2_human·experiment_B 제외 (사람 검토 미사용). 부분 판정은 reports/expectation_violation_review_trend.md 참고용
+
+early_warning_D:              # 아이디어 3 확장 (사용자 선택: 1단계 포함)
+  signal: "D = KL(P_joint ‖ P_prior), 결과 전 계산 (t0 정보만)"
+  targets: ["기동 시작: 쿼리 사건 시작이 (t0, t0+3 s] 에 있고 t0 에 비활성", "E1 (급기동이 낀 근접, e1c 정의)"]
+  models: ["M0 물리: log1p(rel_w2), 간격, 등속 TTC, 접근 속도", "M1 = M0 + 실시간 단서 H", "M2 = M1 + V_L0 계열 실시간 맥락(사전 엔트로피)", "M3 = M2 + D"]
+  metric: "유형별 FPR 5%·10% (선택 부분에서 임계값 고정, 점검 보고)에서 사건 재현율과 선행 시간 (사건 시작 − 처음 경보 샘플)"
+  hypothesis: "H-D: 같은 FPR 5% 에서 M3 − M2 사건 재현율 구간 하한 > 0"
+
+perception_attribution:       # K_on / K_off (사용자 선택: 포함, 근사로 한정)
+  K_off: "사후 품질 트랙으로 계산한 단서 (현행)"
+  K_on: "모사 실시간 인지: 위치 잡음 σ 차량 0.3 m·보행자 0.15 m, 방향 잡음 σ 0.05 rad, 프레임 결측 5%, 미래 평활 없이 인과 필터만 → 단서 특징 재계산 → 같은 모델로 V_L1_on"
+  quadrants: "V_L1_on·V_L1_off 각각 유형별 ≥ 90 분위로 높음/낮음: 둘 다 높음 = 행위자 배신, on만 = 인지 유발, off만 = 숨은 위반(인지가 덮음)"
+  check: "인지 유발 칸이 저신호 조건(먼 거리 > 40 m, 짧은 트랙 < 2 s, 느린 객체)에 몰리는지 — 몰리면 분해가 그럴듯함"
+  claim_limit: "모사 잡음 기반이므로 '인지 탓' 주장은 민감도 분석 수준으로만"

@@ -1,0 +1,101 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# 합성 데이터(src/nursurp/io/synth.py) → 내부 표준 형식 매핑. 테스트와 configs/demo.yaml 이 사용한다.
+# 실제 nuReasoning 데이터용은 configs/schema.yaml.
+#
+# 경로 문법: 점으로 구분한 키/속성 이름, 정수는 리스트 인덱스.  예) "pose.0", "box.center.x"
+# 값이 null 이면 "제공되지 않음"으로 보고 대체 계산을 쓴다 (예: 속도 → 위치 차분).
+# ─────────────────────────────────────────────────────────────────────────────
+
+layout:
+  metadata: metadata.json
+  map: map.pkl
+  ego_dir: ego_state
+  ann_dir: annotations
+  reasoning_dir: reasoning
+  # 파일명 = <timestamp_us>.pkl / .json (공개 문서 기준)
+
+metadata:
+  token: clip_token
+  location: location
+  log_name: log_name
+  scenario_type: scenario_type
+  frame_rate: frame_rate
+  frames: frames             # 프레임 목록 (없으면 ann_dir 파일명에서 타임스탬프 추출)
+  frame_timestamp: timestamp_us   # frames 원소 안의 타임스탬프 키. 원소가 정수면 null
+
+annotations:
+  objects: objects           # 프레임 pkl 안의 객체 리스트 (dict 이면 values 사용)
+  track_id: track_token      # [Day 0] 없으면 null → io/tracking.py 연결기 사용
+  category: category
+  x: x
+  y: y
+  yaw: yaw                   # [Day 0] 없으면 null → 이동 방향
+  vx: vx                     # [Day 0] 없으면 null → 위치 차분
+  vy: vy
+  length: length
+  width: width
+  blinker: null              # [Day 0] 방향지시등 속성. 예: "attributes.turn_signal"
+  blinker_values:            # 원시 값 → left/right/off  (YAML 에서 off/on/yes/no 는 따옴표 필수)
+    "LEFT": "left"
+    "RIGHT": "right"
+    "OFF": "off"
+  coords: global             # global | ego  ([Day 0] ego 기준이면 로더가 전역으로 변환)
+  traffic_lights: traffic_lights
+  tl_lane_id: lane_connector_id
+  tl_status: status
+  tl_status_values:
+    GREEN: green
+    YELLOW: yellow
+    RED: red
+    UNKNOWN: none
+
+categories:                  # 원시 category 문자열(소문자 비교, 부분일치) → agent_type
+  vehicle: [vehicle, car, truck, bus, van, trailer]
+  pedestrian: [pedestrian, person, walker]
+  # 그 외(bicycle, static object 등)는 제외
+
+ego:
+  x: x
+  y: y
+  yaw: yaw
+  vx: vx
+  vy: vy
+
+map:
+  # 각 레이어: path = map.pkl 최상위에서의 경로, 원소가 dict/객체 모두 지원
+  # 레이어가 dict(id → 원소)이면 values 를 쓰고 키를 id 로 쓴다.
+  lanes:
+    path: lanes
+    id: id
+    polygon: polygon
+    centerline: baseline_path
+    left_neighbor: left_lane_id      # null 이면 기하로 추정
+    right_neighbor: right_lane_id
+    successors: outgoing_ids
+  lane_connectors:
+    path: lane_connectors
+    id: id
+    polygon: polygon
+    centerline: baseline_path
+    turn_type: turn_type             # null 이면 중심선 heading 변화로 L/R/S 추정
+    turn_values: {LEFT: L, RIGHT: R, STRAIGHT: S}
+  crosswalks:
+    path: crosswalks
+    polygon: polygon
+  intersections:
+    path: intersections
+    polygon: polygon
+  stop_polygons:
+    path: stop_polygons
+    polygon: polygon
+  road_blocks:
+    path: null                       # [Day 0] 있으면 주행가능영역에 포함
+    polygon: polygon
+
+reasoning:
+  text_paths: "*"            # "*" = json 안의 모든 문자열을 이어붙임. 특정 필드면 리스트로
+
+timezones:                   # location → IANA 타임존 ([Day 0] location 값 확인 후 채움)
+  synth_city_a: America/New_York
+  synth_city_b: America/Los_Angeles
+  default: UTC

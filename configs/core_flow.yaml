@@ -1,0 +1,140 @@
+note: 대시보드 '흐름 다이어그램' 탭의 원본
+parts:
+- key: part1
+  title: 1부 · Surprise 구상 → 위험 검증 → 질문 전환
+  summary: 데이터와 두 모델은 잘 작동했고 도시 전이도 사전 등록으로 확인됐지만 크기가 작았다. 플래너·폐루프·v2 개선·위험 관련성 네 잣대에서 Surprise는 위험 위에 더하는 몫이 없어 질문을 바꿨다.
+  stages:
+  - 'no': ①
+    title: 데이터 · 라벨
+    verdict: 완료
+    findings:
+    - nuReasoning 2도시 · 개발 1,468 클립
+    - 다음 3초 행동 4클래스 규칙 라벨
+    - 스팟 체크 160건으로 규칙 확정 (차로 변경은 유지에 병합)
+    accent: false
+  - 'no': ②
+    title: 두 모델 · Surprise 점수
+    verdict: H1 통과
+    findings:
+    - 맥락 P_prior(칸 + 축소) · 단서 P_cue(로지스틱)
+    - 정확도는 대부분 단서가 담당
+    - '점수: JS 차이 · -log P 놀람 · 사분면'
+    accent: false
+  - 'no': ③
+    title: 도시 전이 (LOCO · H5)
+    verdict: 사전 등록 확인 · 크기 작음
+    findings:
+    - 도시를 바꾸면 맥락 쪽 예측이 더 흔들림
+    - 이동 크기는 샘플당 0.003~0.007 nats
+    - 지역 전이의 단서는 되지만 효과는 작다
+    accent: false
+  - 'no': ④
+    title: 플래너 · 개루프 NPS
+    verdict: eval2 P2 불통과
+    findings:
+    - Surprise 표시 객체에 반응하는 플래너
+    - 간격 +0.067 m [-0.004, +0.148]
+    - 개루프에서 효과 확인 안 됨
+    accent: true
+  - 'no': ⑤
+    title: 미니 폐루프
+    verdict: 경계 통과 / 진단 실패
+    findings:
+    - 표시 객체와 간격 +0.09 m (경계 통과)
+    - 실패 장면 사전 진단 18.3% < 무작위 23.4%
+    - 옆으로 비키는 반응이 다른 충돌을 늘림 12.6 → 14.5%
+    accent: true
+  - 'no': ⑥
+    title: Surprise v2 개선 (11개안)
+    verdict: 근접도 위 추가 몫 없음
+    findings:
+    - v1 대비 큰 개선은 대부분 근접도 가중 몫
+    - Surprise 항목 중 근접도 위에 유의한 정보 없음
+    - 단서 개선(S8 · S9)은 예측만 좋아짐
+    accent: true
+  - 'no': ⑦
+    title: 위험 관련성 네 잣대
+    verdict: 모두 ‘더하는 몫 없음’
+    findings:
+    - 'SRW 가중치 플래너: 종료'
+    - '영역 맵 M3: +0.03% (구간 0 포함)'
+    - '판단 관련성: 차량 AUC 0.45 (반대 방향)'
+    accent: true
+  - 'no': →
+    title: 질문 전환
+    verdict: ''
+    findings:
+    - Surprise가 잡는 것은 ‘예측하기 어려운 움직임’이고 대부분 위험하지 않다
+    - ‘위험을 예측하나’ → ‘무엇이 예상을 어겼나’
+    - '2부: 기대 위반 축 + 시간 축'
+    accent: false
+    conclusion: true
+- key: part2
+  title: 2부 · 기대 위반 축 + 시간 축 → eval3 확인 → 후속
+  summary: 관문 1·H3는 통과, 관문 2는 단독으로 졌지만 상보성을 찾아 결합을 사전 등록했다. eval3에서 보완 +8.8%p와 보행자 조기 신호 +24.5%p를 확인했고, 후속에서 학습 효용은 없고 쓸모는 평가 세트와 보행자 실패 감시기임을 확인했다.
+  stages:
+  - 'no': P0
+    title: 사전 고정 · 채점표
+    verdict: 정의 · 기준 고정
+    findings:
+    - 주석 범주가 희박(드문 위반 0~8건)
+    - 그래서 트랙 쿼리 12종으로 채점표 구성
+    - '숨긴 범주 4종: 후진 · 경로 진입 · 급정지 · 급가속'
+    accent: false
+  - 'no': P1
+    title: 관문 1 · 배신 지수 B_k
+    verdict: 통과
+    findings:
+    - 단서로 NLL 0.56 → 0.28 · 0.81 → 0.26
+    - 속도 · 움직임 연장이 기여의 85~93%
+    - 상위 위반에 회전 과대표 27% (전체 6%)
+    accent: false
+  - 'no': P2
+    title: 시간 축 s_t · A · τ
+    verdict: 다른 축 확인
+    findings:
+    - 속도 비례 분산 + 초과 놀람으로 속도 편향 제거
+    - 갑작스러움 A와 위반 크기 상관 ≈ 0
+    - 근접 전 감지 차량 7.8% · 보행자 23.4%, τ 2.0 s
+    accent: false
+  - 'no': P3
+    title: H1 직교성 · H3 강건성
+    verdict: H3 통과 · H1 보행자 불통과
+    findings:
+    - 차량은 장면 범주와 직교(V ≤ 0.08)
+    - 보행자는 공간 구역과 부분 겹침(V = 0.23)
+    - 모델 · 도시 간 순위 일치 τ 0.67~0.95
+    accent: false
+  - 'no': P4
+    title: 실험 A (관문 2)
+    verdict: 단독 불통과 → 상보성
+    findings:
+    - 단독 36% < 등속 잔차 46%
+    - '후진: 제안 75% vs 잔차 0% · 급정지: 9% vs 86%'
+    - 결합(max-rank) 62.7% → 보완 주장으로 사전 등록
+    accent: true
+  - 'no': P4b·c
+    title: 조기 경보 · 인지 모사
+    verdict: D 불통과 · 불확실성 유효
+    findings:
+    - 사전 충돌 D 추가 이득 +0.5%p
+    - 단서 불확실성이 기동 시작을 물리보다 +15 / +36%p
+    - 모사 인지에서 차량 순위 상관 0.73
+    accent: false
+  - 'no': eval3
+    title: 사전 등록 확인 (1회)
+    verdict: P1 통과
+    findings:
+    - 결합 - CTRV +8.8%p [+5.1, +13.7]
+    - 보행자 기동 조기 신호 +24.5%p (차량 재현 안 됨)
+    - 크기 · 갑작스러움 독립 재현 · 사람 검토는 제외
+    accent: true
+  - 'no': 후속
+    title: 학습 효용과 용도 전환
+    verdict: ''
+    findings:
+    - '차로 맥락 · 회전 진단: 효과 없음 (지도에 차로 연결 정보 없음)'
+    - '고른 데이터로 학습: 오차 -0.026 m, U1 불통과'
+    - '쓸모: 스트레스 세트 · 보행자 실패 감시기 +9.4%p'
+    accent: false
+    conclusion: true

@@ -1,0 +1,140 @@
+# 모니터 "Surprise 계산 방법" 탭 내용 (v1 공식, 2026-12-15 기준).
+# 블록 종류: p(문단) / ul(목록) / pre(코드·식) / table{cols, rows}. 문장 안의 `...` 는 코드 글꼴로 표시.
+# code 항목의 path:line 은 화면에서 VS Code 링크가 된다. 코드가 바뀌면 줄 번호를 같이 고친다.
+
+intro: "Surprise 점수는 같은 미래 행동을 서로 다른 정보만 보고 예측하는 두 확률 모델을 만들고, 두 예측 분포끼리(실시간) 또는 예측과 실제 결과 사이(사후)의 정보량 차이를 재는 것이다. 아래는 지금 쓰는 v1 공식이며, v2 실험 코드는 src/nursurp/v2/ 에 따로 있다."
+flow: "클립 → ① 샘플(라벨 + 맥락 특징 + 동작 특징) → ② 교차적합: 사전확률 모델 P_prior, 단서 모델 P_cue (OOF 확률) → ③ 샘플 점수: js, nll_prior, nll_cue, 사분면, js_pct → ④ 클립 점수: 최댓값 → ⑤ 플래너 표시: 유형별 임계값"
+cache: "각 단계 결과는 data/cache/<단계>/<키>/ 에 캐시된다. 키는 설정 내용으로 만든다(stage_keys). 지금 v1 키: 샘플 4b6d07f307, 사전확률 8ab09afbe7, 단서 49464a1d72, 점수 4279cecbd8."
+
+stages:
+  - n: "①"
+    title: "샘플: 무엇을 예측하나"
+    code:
+      - {path: src/nursurp/samples.py, line: 96, name: build_clip_samples}
+      - {path: src/nursurp/labels/labeler.py, line: 54, name: label_vehicle}
+      - {path: src/nursurp/context/features.py, line: 14, name: CTX_COLS}
+      - {path: src/nursurp/cue/features.py, line: 20, name: cue_features}
+    blocks:
+      - ul:
+          - "샘플 하나 = (객체, 시점 t0). 차량·보행자 트랙을 일정 간격의 t0 마다 자른다."
+          - "라벨 y = t0 뒤 3초 동안 실제로 한 행동. 차량 STOP / KEEP / TURN_L / TURN_R, 보행자 STOP / KEEP / TURN / CROSS_START. 미래 궤적에서 규칙으로 분류한다."
+          - "맥락 특징 `ctx_*`: 도시, 시간대, 구역, 차로 회전 가능 여부, 신호 상태, 정지선 거리 등 (지도·신호에서)."
+          - "동작 특징 `cue_*`: t0 까지 2초 궤적만 사용. 속도, 가감속, 저크, 회전율, 횡방향 이동, 정지 비율, 등가속 물리 모델(CTRA) 외삽 라벨 `phys_label_*`, 깜빡이."
+  - n: "②"
+    title: "두 모델: 맥락이 예상하는 행동 vs 동작이 예상하는 행동"
+    code:
+      - {path: src/nursurp/prior/table.py, line: 40, name: PriorTable.predict_proba}
+      - {path: src/nursurp/context/features.py, line: 20, name: BACKOFF}
+      - {path: src/nursurp/cue/model.py, line: 67, name: CueModel.fit}
+      - {path: src/nursurp/cue/calibrate.py, line: 24, name: fit_temperature}
+      - {path: src/nursurp/crossfit.py, line: 73, name: crossfit}
+      - {path: src/nursurp/crossfit.py, line: 33, name: fit_fold_models}
+    blocks:
+      - p: "사전확률 모델: 맥락 조합별 라벨 개수 표. 가장 거친 칸(유형 전체 분포)에서 시작해 세밀한 칸으로 내려가며 갱신한다(계층 백오프)."
+      - pre: "p ← (c + β·p_부모) / (n + β)      # 칸 표본 n ≥ n_min 일 때만"
+      - ul:
+          - "α = 0.5 로 유형 전체 분포를 평활화. β, n_min 은 내부 교차검증으로 선택(`select_prior_params`). 보정 세트로 온도 T."
+      - p: "단서 모델: `cue_*` 열을 1~99% 윈저화, 결측은 중앙값 + 결측 표시 열, 표준화 → 다항 로지스틱 회귀. C 는 보정 세트 NLL 로 고르고 온도 T 를 맞춘다. 상호작용 항은 꺼짐(`interactions: false`)."
+      - p: "교차적합: 로그 단위 fold. fold k 의 샘플은 나머지 fold 로 학습한 모델로 예측 → 모든 학습 샘플 확률이 OOF. validation(holdout, fold −1)은 학습 fold 전체 모델로 예측. 결과: `prior_probs.parquet`, `cue_probs.parquet` (`p_0..p_3`, `model_fold`, `cell_n`, `temperature`)."
+  - n: "③"
+    title: "샘플 점수"
+    code:
+      - {path: src/nursurp/score/compute.py, line: 16, name: compute_scores}
+      - {path: src/nursurp/score/divergence.py, line: 17, name: js_divergence}
+      - {path: src/nursurp/score/quadrant.py, line: 9, name: assign_quadrant}
+    blocks:
+      - p: "유형마다 P_prior, P_cue(각 4열)와 실제 라벨 y 로 계산한다. 확률은 ε = 1e-6 으로 자른 뒤 다시 정규화(`_norm`)."
+      - table:
+          cols: ["열", "계산", "의미", "미래를 보나"]
+          rows:
+            - ["js (주 점수)", "M = ½(P+Q), ½KL(P‖M) + ½KL(Q‖M), 범위 [0, ln 2]", "맥락과 동작이 서로 다른 행동을 예상하는 정도", "아니오"]
+            - ["nll_prior", "−log Pp[i, y]", "실제 행동이 맥락 기준으로 얼마나 뜻밖이었나", "예"]
+            - ["nll_cue", "−log Pc[i, y]", "실제 행동이 동작 기준으로 얼마나 뜻밖이었나", "예"]
+            - ["quadrant", "두 모델의 argmax 가 y 와 맞았는지", "agree / context_violation(맥락만 틀림) / deceptive_cue(단서만 틀림) / longtail(둘 다 틀림)", "예"]
+            - ["js_pct", "유형 안 js 백분위", "유형 간 척도 보정. 원값이면 차량이 상위를 독차지", "아니오"]
+  - n: "④"
+    title: "클립 점수"
+    code:
+      - {path: src/nursurp/score/aggregate.py, line: 8, name: clip_scores}
+      - {path: scripts/06_score.py, line: 28, name: "compute_scores 호출"}
+    blocks:
+      - ul:
+          - "`s_js` = 클립 안 샘플 `js_pct` 의 최댓값 (`rank_by=\"js_pct\"`). 동점이면 `nll_prior + nll_cue` 가 큰 샘플."
+          - "함께: `s_js_top3`(상위 3 평균), 기준선 `s_cue_nll`, `s_prior_nll`, `s_speed_var`, `s_random_*`."
+          - "샘플이 5개 미만인 클립은 제외. 블라인드 검토 풀은 유형별 층화(`clip_scores_by_type`)."
+  - n: "⑤"
+    title: "플래너 표시 (실시간)"
+    code:
+      - {path: src/nursurp/planning/flags.py, line: 21, name: thresholds}
+      - {path: src/nursurp/online/keyframe.py, line: 51, name: score_keyframe}
+      - {path: src/nursurp/planning/flags.py, line: 30, name: clip_flags}
+    blocks:
+      - ul:
+          - "임계값: 학습 fold OOF 점수의 유형별·점수별 90번째 백분위."
+          - "key frame 채점: 배포 모델(`fit_deploy`)로 현재 시점 P_prior, P_cue → `js`. 3초 전 시점 샘플이면 라벨이 있어 `nll_*` 도 계산."
+          - "객체 표시: 임계값 이상인 객체. `js` 는 now(현재, 미래 안 봄), `nll_*` 는 retro(3초 전에 예측하고 지금까지 일어난 행동으로 계산)."
+
+traits:
+  - "주 점수 `js` 는 라벨 y 를 쓰지 않아 실시간으로 쓸 수 있다. 하지만 다가올 사건 예측력은 무작위 수준이었다(객체 AUC 0.47~0.52, 2026-12-15)."
+  - "`nll_*` 는 미래 라벨을 쓰는 사후 점수. 학습 가중에는 쓸 수 있지만 플래너에는 3초 지연판(retro)으로만 들어간다."
+  - "클립 점수가 단순 최댓값이라 객체 수에 끌려간다(상관 0.85)."
+  - "ego 와의 관계가 공식 어디에도 없다. 거리·TTC 는 v2(src/nursurp/v2/formulas.py)에서 처음 넣었다."
+
+ml:
+  summary: "맥락만 본 분류기와 동작만 본 분류기를 OOF 로 학습하고, 두 예측의 JS 발산(실시간)이나 실제 결과의 surprisal(사후)을 점수로 쓰며, 클립 최댓값으로 모으는 구조다. 학습 쪽(교차적합·보정·축소 추정)은 탄탄하고, 약한 곳은 점수를 무엇에 쓰느냐(실시간 예측력, ego 관련성, 집계 편향)다."
+  sections:
+    - title: "1. 문제 설정: 지도 학습 분류"
+      blocks:
+        - ul:
+            - "입력: 객체 하나의 시점 t0 상태. 정답 y: t0 뒤 3초 행동 클래스(차량 4, 보행자 4)."
+            - "y 는 사람이 붙인 라벨이 아니라 미래 궤적에서 규칙으로 뽑은 자기 지도(self-supervised) 라벨이다. 데이터만 있으면 라벨이 공짜지만, 라벨 규칙 오류가 곧 라벨 잡음이다(차선 변경 누락 등)."
+            - "입력을 일부러 두 묶음으로 나눈다(feature split). x_ctx(맥락): '이런 곳에서는 보통 어떻게 하나'. x_cue(동작): '이 객체는 지금 어떻게 움직이고 있나'."
+            - "둘을 합친 모델 하나가 아니라 조건이 다른 두 예측기를 만든다. 그래야 '무엇이 예상을 어겼나'를 원인별로 나눌 수 있다."
+    - title: "2. 두 모델: 성격이 다른 두 예측기"
+      blocks:
+        - table:
+            cols: ["", "사전확률 모델 P(y | x_ctx)", "단서 모델 P(y | x_cue)"]
+            rows:
+              - ["종류", "생성적·빈도 기반 조건부 확률표", "판별적 다항 로지스틱 회귀"]
+              - ["학습", "칸별 라벨 개수 세기", "교차 엔트로피 최소화 + L2 규제(C)"]
+              - ["일반화 장치", "계층 베이즈 축소(empirical Bayes shrinkage): 표본이 적은 칸은 부모 칸 쪽으로. β = 사전분포 강도, 표본이 너무 적으면 상위 칸으로 백오프", "윈저화, 결측 표시, 표준화, L2"]
+              - ["하이퍼파라미터", "β, n_min: 내부 그룹 교차검증 NLL", "C: 보정 세트 NLL"]
+              - ["확률 보정", "온도 스케일링 T", "온도 스케일링 T"]
+        - ul:
+            - "비교 기준(null): 유형 전체 라벨 분포(marginal). 각 모델이 이것보다 NLL 을 줄이는지가 H1 검정이었다."
+            - "점수가 확률값 자체(로그, 발산)를 쓰므로 순위만 맞는 모델이면 왜곡된다. 그래서 정확도가 아니라 적정 점수 규칙(NLL)과 ECE 로 고르고 평가한다."
+    - title: "3. 학습 절차: 교차적합으로 누설 막기"
+      blocks:
+        - ul:
+            - "그룹 k-fold: 같은 로그의 샘플은 같은 fold. 같은 주행의 연속 샘플은 거의 같아서 나누면 정보가 샌다."
+            - "OOF 예측: 모든 학습 샘플 확률이 '자기를 보지 않은 모델'의 예측. 이게 없으면 모델이 외운 샘플은 놀람이 낮게 나와 점수가 체계적으로 왜곡된다."
+            - "fold 안 3단 분리: 학습 → 보정(온도, C 선택) → 예측."
+            - "holdout(validation)은 학습 fold 전체로 학습한 배포 모델로 예측. NPS 평가용으로 남긴다."
+            - "주의: OOF 확률(분석용)과 배포 모델 확률(플래너용)은 다른 모델에서 나온다. 임계값을 OOF 분포로 정하므로 둘의 분포가 같다고 가정하는 셈이다."
+    - title: "4. 점수: 정보 이론량"
+      blocks:
+        - table:
+            cols: ["점수", "ML 해석", "정답 y 필요"]
+            rows:
+              - ["nll_cue = −log P_cue(y)", "실제 결과의 surprisal(정보량) = 샘플별 교차 엔트로피 손실", "예 (사후)"]
+              - ["nll_prior = −log P_prior(y)", "맥락 기준 surprisal", "예 (사후)"]
+              - ["js = JS(P_prior ‖ P_cue)", "두 예측 분포의 불일치. 앙상블 불일치(query-by-committee)와 비슷하지만 같은 입력의 앙상블이 아니라 다른 입력을 본 두 모델의 불일치", "아니오 (실시간)"]
+              - ["사분면", "두 모델의 argmax 정답 여부 2×2 — 오류 원인 분류", "예"]
+              - ["js_pct", "유형 안 순위 정규화", "아니오"]
+        - ul:
+            - "원래 Bayesian surprise 는 관측 전후 믿음의 KL 이다. 여기 JS 는 시간에 따른 갱신이 아니라 정보원이 다른 두 믿음 사이의 거리다(그래서 S15 순차 갱신 제안)."
+            - "JS 를 쓴 이유: 대칭이고 [0, ln 2]로 유계라 확률이 0 근처여도 폭발하지 않는다(ε 클리핑도 함께)."
+    - title: "5. 집계와 사용"
+      blocks:
+        - ul:
+            - "클립 점수 = 샘플 점수 최댓값 → 다중 비교 문제. 샘플(객체 × 시점)이 많을수록 최댓값이 커진다(객체 수와 상관 0.85, S3)."
+            - "플래너 표시 = 분위수 임계값(90%) 이진 분류. 오경보율을 OOF 분포로 맞춘 경험적 방식이고, 보장이 있는 대안이 conformal(S21)."
+            - "학습 데이터 가중(후속 활용): 사후 점수를 샘플 가중치로 쓰면 중요도 가중 / 어려운 샘플 채굴 계열이 된다."
+    - title: "6. ML 관점에서 본 약점 (2026-12-15 v2 실험과 연결)"
+      blocks:
+        - ul:
+            - "실시간 점수(JS)에는 미래 예측력이 없었다(객체 AUC 0.5). 쓸 만한 실시간 신호는 단서 모델의 예측 불확실성(엔트로피, 0.72~0.73) — '행동이 곧 바뀔 수 있다'는 신호."
+            - "사후 점수(NLL)는 평가 잣대와 순환한다. NLL 은 미래 라벨을 쓰고, 사건(E1)도 같은 미래 움직임으로 정의되므로 좋아 보이는 몫 일부는 정보 누설에 가깝다."
+            - "공변량 이동(도시 간): 맥락 모델은 흔들리고 동작 모델은 유지된다(H5). 입력을 둘로 나눈 설계가 이 진단을 가능하게 했다."
+            - "모델 용량: 단서 모델이 선형이고 자기 동작만 본다. 주변 상호작용으로 설명되는 행동도 놀람으로 잡힌다 → S8·S9(특징 추가·재학습)."
+            - "목적 불일치: 학습은 '행동 분류 NLL', 원하는 것은 'ego 에 위험한 사건' 고르기. 그래서 ego 관련성 가중(S2)이 큰 차이를 냈다."

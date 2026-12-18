@@ -1,0 +1,106 @@
+# Surprise v2 (reports/surprise_v2_plan.md 11절). 기본 설정(default.yaml)과 점수 캐시는 바꾸지 않는다.
+# load_config 가 default.yaml 위에 덮어쓴다. 산출물은 data/runs/surprise_v2/ 에만 쓴다.
+v2:
+  out_dir: data/runs/surprise_v2
+  seed: 20261215
+  select_frac: 0.7              # 개발 D 를 로그 단위로 선택용 70% / 점검용 30%
+  miniloop_n: 1000              # 미니 폐루프 개발 부분집합 (도시 층화)
+  n_boot: 2000
+  top_frac: 0.2                 # 주 지표 D1: 상위 20% 클립의 E1 몫 배율
+  e1:                           # 객체가 일으킨 근접 사건 (Surprise 와 독립). 확인 1 에서 고정
+    ttc_s: 1.5
+    gap_m: 2.0
+    lookback_s: 3.0
+    acc_mps2: 2.5
+    dpsi_rad: 0.3
+    dpsi_window_s: 1.0
+    start_from_mps: 0.3
+    start_to_mps: {vehicle: 1.0, pedestrian: 0.6}
+    moving_mps: {vehicle: 1.0, pedestrian: 0.5}
+  e1c:                          # E1 주 정의로 고정 (확인 1, 2026-12-15, 사용자 승인): 등속 박스 겹침 TTC, 유형별 기동 임계값. A 는 참고용
+    ttc_s: 3.0                  # 등속으로 3초 안에 두 박스가 실제로 겹치는 첫 시각
+    gap_m: 1.0
+    lookback_s: 3.0
+    acc_mps2: {vehicle: 2.5, pedestrian: 1.5}
+    dpsi_rad: {vehicle: 0.3, pedestrian: 0.6}
+    dpsi_window_s: 1.0
+    start_from_mps: 0.3
+    start_to_mps: {vehicle: 1.0, pedestrian: 0.8}
+    moving_mps: {vehicle: 1.0, pedestrian: 0.8}
+  near_m: 10.0                  # n_near: 클립 안에서 ego 와 이 거리 안에 들어온 객체 수 (통제 변수)
+  window_s: 3.0                 # 샘플의 사후 창 (라벨 범위와 같음)
+  weak:                         # S13 약한 라벨: configs/keywords.yaml 그룹 + 아래 추가 (결과를 보기 전에 고정, 2026-12-15)
+    # 대상 텍스트: reasoning Driving → Critical components 중 다른 도로 사용자 항목의 Type·Behavior·Impact 만.
+    # Counterfactual(가상의 ego 행동)과 신호·공사 항목은 쓰지 않는다 (12개 점검에서 오탐 확인).
+    components: ["^Vehicle", "^VRU", "^Emergency vehicle"]
+    fields: [Type, Behavior, Impact]
+    positive_groups: [unexpected, pedestrian_violation, yield_conflict, extra]
+    extra: ["hard brak", "brak(es|ing) (hard|suddenly|abruptly)", "pull(s|ed|ing)? out", "u-turn",
+            "wrong[- ]way", "against the (light|signal)", "aggressive", "cuts? off", "merg(es|ing) abruptly",
+            "without (signal|signaling|yielding)", "suddenly", "cut(s|ting)? (in|into)",
+            "encroach", "drift(s|ing)? into", "veer", "stalled", "double[- ]parked", "illegal", "violat",
+            "revers(es|ing)", "back(s|ing) up"]
+  surprise_risk:                # Surprise ≠ 위험도: 두 축을 따로 계산 (2026-12-15, 결과 보기 전 고정)
+    cell_q: 0.9                 # 유형별 백분위 ≥ 0.9 이면 그 항이 '높음' (2×2 칸)
+    sigma_m: 10                 # rel_w = exp(−gap/σ)·min(1, τ/TTC)
+    tau_s: 3
+    high_gap_m: 5               # 위험 '높음': gap < 5 m 또는 TTC < 3 s
+    high_ttc_s: 3
+    near_m: 15                  # 객체 AUC 대상: t0 에 ego 15 m 안
+    n_boot: 300
+  longtail_map:                 # 0단계 롱테일 지도 (2026-12-15 사전 고정, reports/surprise_risk_weight_model.md 1A절)
+    axes: [ctx, cue, joint]     # A1 맥락, A2 단서, A3 결합 모델 (사후 −log P(y) 주, 실시간 보조)
+    joint:                      # P_joint: 유형별 다항 로지스틱, 입력 = log P_prior(4) + log P_cue(4) + 곱 log P_prior_j × log P_cue_k (16)
+      C: 1.0                    # L2 강도 (고정, 튜닝 안 함)
+      folds: model_fold         # 사전확률·단서와 같은 5-fold 교차적합 (OOF)
+    tail_q: 0.95                # 축별 유형별 분위 ≥ 0.95 = 롱테일
+    levels: [0.95, 0.99]        # 롱테일 안 단계: 95~99 강함 / 99+ 극단
+    min_region: 200             # 영역 표본 < 200 이면 같은 축의 이웃 단계와 병합
+    cluster: {max_k: 12, seeds: 10}   # 군집: 위험 성분 제외 벡터, k 는 실루엣 + 시드 간 ARI 로 선택
+    normal_q: 0.80              # 비교 기준 = 세 축 모두 < 0.80
+    tail_dep_q: [0.10, 0.05, 0.01]
+    risk_score: rel_w           # 관계도의 위험 점수 (지금 시점, 미래 안 봄). 보조: risk_now_high, near_out, e1_obj, e2_obj
+    n_boot: 300
+    criteria:
+      T1: "선택/점검 영역 비율 상대 차이 < 20%, 군집 ARI ≥ 0.6"
+      T2: "축 간 롱테일 자카드 보고, > 0.5 이면 두 축 합쳐 보고"
+      T3: "λ(10%) 로그 부트스트랩 95% 구간이 1 포함 → 그 축 롱테일은 위험과 독립"
+      T4: "영역별 위험 배율의 도시 간 순위 상관 보고"
+  srw:                          # SRW 가중치 모델 P0 사전 고정 (2026-12-15, reports/surprise_risk_weight_model.md)
+    axes: [ctx, cue]            # 결합 축은 빼고 ι 를 칸 설명 지표로 (V7 점검)
+    mode: retro                 # 사후 항 주. 실시간 항은 V6 (순환 점검) 에만
+    levels: [0.80, 0.95]        # 축 단계: L0 < 0.80, L1 0.80~0.95, 0.95 이상은 롱테일 군집 (longtail/samples.parquet cl_ctx, cl_cue)
+    risk_map: configs/risk_map.yaml   # 위험 영역 R1~R10
+    heads:
+      planner: {target: e2_obj, family: poisson, weight: absolute}      # 미니 폐루프 V0 반응형 사건 (t0~t0+3초), 대상 클립만
+      predict: {target: fde_cv, robust: fde_ctrv, family: gamma, weight: conditional}   # 3초 위치 오차 (m)
+    model:                      # log E[Y] = μ + 맥락 단계 + 단서 단계 + 위험 영역 + 상호작용(맥락×단서, 단서×위험, 맥락×위험)
+      interaction_scale: 0.3    # 상호작용 열에 곱하는 축척 → 같은 L2 에서 상호작용이 더 강하게 줄어듦
+      alpha_grid: [0.0001, 0.001, 0.01, 0.1]   # 선택 부분 로그 단위 5-fold 로 고름 (deviance)
+    weights: {cap: 5.0, n_boot: 100, ci_rule: "구간이 1 포함하는 칸·영역 조합은 1"}
+    v4: {predictor: "유형별 능형 회귀 (과거 운동 특징 → 3초 변위)", high: "Surprise 롱테일(어느 축이든 ≥0.95) & 위험 R1~R4", max_overall_increase: 0.02}
+  regionmap:                    # 영역 맵 실험 사전 고정 (2026-12-16, reports/surprise_region_map_plan.md, 선행 A·C·D)
+    samples: data/cache/samples/4b6d07f307/samples.parquet
+    features: data/runs/surprise_v2/regionmap/features.csv   # exclude=False 인 특징만 (blinker·상수열 제외, cue_ego_*·cue_int_* 제외)
+    terms:
+      main:                     # 위험 관련성 주 분석 = 실시간 (미래 행동 안 씀)
+        ctx: on_ctx_raw         # KL(P_cue‖P_prior)
+        cue: on_cue_raw         # H(P_cue)
+      descriptive:              # 설명용 맵 = 사후
+        ctx: ctx_raw            # −log P_prior(y)
+        cue: cue_excess         # −log P_cue(y) − 선택 부분의 (유형, 실제 클래스) 평균 (선행 B)
+    tree: {max_leaves: 6, min_leaf: 2000, max_depth: 3}   # 선행 D: 항당 6영역 → 36칸, 칸 기준 충족 94%, 최소 검출 향상 배율 ≈1.31
+    baselines: [quantile6, cluster]
+    cell_min: {n: 500, new_caution: 20}
+    risk:
+      main: new_caution         # 지금 주의 아닌 샘플, 3초 안 주의
+      multi: risk               # 위험 영역 R1~R10 (configs/risk_map.yaml)
+    n_boot: 200
+    n_perm: 500
+    criteria:
+      Va: "선택↔점검 영역 ARI ≥ 0.6, 영역 비율 차 ≤ 20%"
+      Vb: "인접 영역 쌍 80% 이상에서 점수 분포 Wasserstein 구간이 0 미포함"
+      Vc: "조합 맵 상호작용 이탈도 증가 구간이 0 미포함"
+      Vd: "I(영역; 신규 주의) > 로그 안 순열 귀무 95분위; 향상 배율 구간이 1 미포함인 칸 목록"
+      Ve: "칸별 향상 배율 도시 간 순위 상관 ≥ 0.5"
+      Vf: "실시간 이득 / 사후 이득 ≥ 0.5"

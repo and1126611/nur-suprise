@@ -1,0 +1,5 @@
+# reasoning 텍스트 키워드 사전 (소문자 비교, 정규식)
+unexpected: [unexpected, sudden, abrupt, surpris, erratic, hesitat]
+pedestrian_violation: [jaywalk, mid-block, "outside (the )?crosswalk", "not at (a|the) crosswalk", "darts?\\b"]
+deceptive_signal: [blinker, "turn signal", indicator, "signal(ed|ing)? (left|right)"]
+yield_conflict: ["cut(s|ting)? in", "fail(s|ed)? to yield", "run(s|ning)? (the|a) red", swerv]

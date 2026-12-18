@@ -1,0 +1,22 @@
+# 위험 맵 v2 영역 (2026-12-15 고정). 정의: src/nursurp/v2/risk.py, 점검: scripts/42_risk_check.py, 정의서: reports/risk_definition.md
+# rule 은 pandas eval 식 (gap = gap2_now, ~ = 아님). 위에서부터 처음 맞는 영역.
+# 1) 지금 이미 근접이면 단계로 나눈다 (사건 ⊂ 위협 ⊂ 주의, 높은 단계 우선)
+# 2) 지금 근접이 아니면 단조 결정 트리(깊이 3, 잎 ≥ 2,000, 간격·TTC 는 가까울수록 위험, 접근 속도는 빠를수록 위험)의 잎.
+#    트리 목표 = 신규 주의 (3초 안에 주의 단계 진입). 개발 세트 선택 부분에서 학습. SRW 목표(미니 폐루프 사건, 예측 오차)는 쓰지 않음.
+tiers:
+  caution: {gap_m: 5.0, ttc_s: 3.0}
+  threat:  {gap_m: 1.0, ttc_s: 3.0}
+  event:   {gap_m: 0.5, ttc_s: 1.5}
+ttc: {method: box_constant_velocity, step_s: 0.1, horizon_s: 5.0, range_m: 40.0}
+window_s: 3.0
+regions:            # 결과 주의율(3초 안 주의 이상) 높은 순, 개발 세트 값
+  - {id: R1, name: "지금 사건",                         rule: "event_now",                                 caution_w: 0.977}
+  - {id: R2, name: "지금 주의",                         rule: "caution_now & ~threat_now",                 caution_w: 0.972}
+  - {id: R3, name: "지금 위협",                         rule: "threat_now & ~event_now",                   caution_w: 0.951}
+  - {id: R4, name: "12 m 안 · 빠르게 접근",              rule: "~caution_now & gap <= 12.18 & closing > 2.69",             new_caution: 0.470, leaf: 5}
+  - {id: R5, name: "12 m 안 · 느린 접근 · 비슷한 속도",   rule: "~caution_now & gap <= 12.18 & closing <= 2.69 & v_rel <= 3.15", new_caution: 0.126, leaf: 3}
+  - {id: R6, name: "12 m 밖 · 빠르게 접근 · 큰 상대 속도", rule: "~caution_now & gap > 12.18 & closing > 3.35 & v_rel > 7.07",  new_caution: 0.121, leaf: 12}
+  - {id: R7, name: "12 m 밖 · 빠르게 접근",              rule: "~caution_now & gap > 12.18 & closing > 3.35 & v_rel <= 7.07", new_caution: 0.057, leaf: 11}
+  - {id: R8, name: "12~18 m · 느린 접근",               rule: "~caution_now & gap > 12.18 & gap <= 18.30 & closing <= 3.35",    new_caution: 0.015, leaf: 8}
+  - {id: R9, name: "12 m 안 · 느린 접근 · 스쳐 지나감",   rule: "~caution_now & gap <= 12.18 & closing <= 2.69 & v_rel > 3.15",  new_caution: 0.013, leaf: 4}
+  - {id: R10, name: "18 m 밖 · 느린 접근",              rule: "~caution_now & gap > 18.30 & closing <= 3.35",             new_caution: 0.001, leaf: 9}
